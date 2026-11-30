@@ -14,6 +14,7 @@ import { useGroupCall } from "../context/GroupCallContext.jsx";
 import { useWatchTogether } from "../context/WatchTogetherContext.jsx";
 import { useLiveLocation } from "../context/LiveLocationContext.jsx";
 import { GroupCallBanner } from "./GroupCallUI.jsx";
+import LastSeen from "./LastSeen.jsx";
 import useChatExtras from "../hooks/useChatExtras.js";
 import { withStar } from "../utils/messageKinds.js";
 import { getEntry, fetchLatest, saveMessages, PAGE_SIZE } from "../utils/chatCache.js";
@@ -199,6 +200,7 @@ const ChatWindow = ({ conversation, onlineUserIds, onBack, onOpenGroupDetails, o
   const hasMoreRef = useRef(hasMore);
   hasMoreRef.current = hasMore;
   const loadingOlderRef = useRef(false);
+  const unseenWhileAwayRef = useRef(false); // messages arrived while scrolled up / tab hidden
   const loadingRef = useRef(loading);
   loadingRef.current = loading;
   const userRef = useRef(user);
@@ -369,7 +371,9 @@ const ChatWindow = ({ conversation, onlineUserIds, onBack, onOpenGroupDetails, o
         stickRef.current = true;
       } else if (pinned) {
         if (document.visibilityState === "visible") socket.emit("message:read", { conversationId });
+        else unseenWhileAwayRef.current = true;
       } else {
+        unseenWhileAwayRef.current = true;
         setNewMessageCount((c) => c + 1);
       }
     };
@@ -533,6 +537,13 @@ const ChatWindow = ({ conversation, onlineUserIds, onBack, onOpenGroupDetails, o
     stickRef.current = nearBottom;
     setAtBottom(nearBottom);
     if (nearBottom) {
+      // Messages that arrived while the reader was scrolled up are only
+      // "seen" now: tell the server (clears the badge, turns the sender's
+      // ticks blue). Previously they stayed unread until the chat was reopened.
+      if (unseenWhileAwayRef.current && document.visibilityState === "visible") {
+        unseenWhileAwayRef.current = false;
+        socketRef.current?.emit("message:read", { conversationId: conversationRef.current?._id });
+      }
       setNewMessageCount(0);
     } else if (scroller.scrollTop < LOAD_OLDER_THRESHOLD && hasMoreRef.current && !loadingRef.current) {
       loadOlder();
@@ -977,7 +988,7 @@ const ChatWindow = ({ conversation, onlineUserIds, onBack, onOpenGroupDetails, o
               : isOnline
               ? "Online"
               : other?.lastSeen
-              ? `Last seen ${timeAgo(other.lastSeen)}`
+              ? <LastSeen date={other.lastSeen} />
               : "Offline"}
           </p>
         </button>

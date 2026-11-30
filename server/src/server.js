@@ -9,6 +9,7 @@ import { Server } from "socket.io";
 // Load environment variables
 dotenv.config();
 
+import User from "./models/User.js";
 import { connectDB } from "./config/db.js";
 import mimeTypes from "mime-types";
 import { INLINE_MIME_PREFIXES, INLINE_MIME_EXACT } from "./middleware/upload.js";
@@ -37,17 +38,37 @@ const server = http.createServer(app);
 // (see routes/uploadRoutes.js).
 app.set("trust proxy", 1);
 
-// Allowed frontend URLs. CLIENT_URL is read from the environment on top of
-// the known deployed origins below, so a differently-named frontend
-// deployment (e.g. after fully renaming the Render service) can be
-// authorized without editing code.
+// Allowed frontend origins. Sources, all merged:
+//   - the built-in local/dev + legacy deployed origins below
+//   - CLIENT_URL  (one URL, or several separated by commas)
+//   - CLIENT_URLS (same, an alias)
+// Entries are matched ignoring case and any trailing slash - a very common
+// mistake is "https://my-app.vercel.app/" in the env var, which never equals
+// the browser's "https://my-app.vercel.app" Origin and silently blocks BOTH the
+// REST API and the real-time socket. A "*" wildcard is supported for preview
+// deployments, e.g. https://*.vercel.app
+const normalizeOrigin = (o) => String(o || "").trim().replace(/\/+$/, "").toLowerCase();
+const envOrigins = [process.env.CLIENT_URL, process.env.CLIENT_URLS]
+  .filter(Boolean)
+  .flatMap((v) => String(v).split(","))
+  .map(normalizeOrigin)
+  .filter(Boolean);
 const allowedOrigins = [
   "http://localhost:5173",
+  "http://127.0.0.1:5173",
   "https://nuvora-client.onrender.com",
-];
-if (process.env.CLIENT_URL && !allowedOrigins.includes(process.env.CLIENT_URL)) {
-  allowedOrigins.push(process.env.CLIENT_URL);
-}
+  ...envOrigins,
+].map(normalizeOrigin);
+const wildcardToRegExp = (pattern) =>
+  new RegExp("^" + pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^./]+(?:\\.[^./]+)*") + "$");
+const originMatchers = allowedOrigins.map((o) => (o.includes("*") ? wildcardToRegExp(o) : o));
+const isOriginAllowed = (origin) => {
+  const o = normalizeOrigin(origin);
+  return originMatchers.some((m) => (typeof m === "string" ? m === o : m.test(o)));
+};
+console.log("Allowed frontend origins:", allowedOrigins.join(", "));
+
+const warnedOrigins = new Set();
 
 // CORS configuration
 const corsOptions = {
@@ -58,10 +79,18 @@ const corsOptions = {
       return callback(null, true);
     }
 
-    if (allowedOrigins.includes(origin)) {
+    if (isOriginAllowed(origin)) {
       return callback(null, true);
     }
 
+    // Say so in the server log (once per origin) - otherwise a mis-set
+    // CLIENT_URL just looks like "the app can't connect" with no clue why.
+    if (!warnedOrigins.has(origin)) {
+      warnedOrigins.add(origin);
+      console.warn(
+        `[CORS] Blocked origin "${origin}". Add it to CLIENT_URL on this server (comma-separate several). Allowed: ${allowedOrigins.join(", ")}`
+      );
+    }
     return callback(new Error("Not allowed by CORS"));
   },
   credentials: true,
@@ -70,6 +99,10 @@ const corsOptions = {
 // Socket.IO configuration
 const io = new Server(server, {
   cors: corsOptions,
+  // Detect dead connections (phone left Wi-Fi, laptop lid closed, proxy dropped
+  // the socket) in ~30s instead of ~45s, so "online" / "last seen" catch up sooner.
+  pingInterval: 15000,
+  pingTimeout: 15000,
 });
 
 // Makes the Socket.IO server reachable from REST controllers (req.app.get("io"))
@@ -125,6 +158,9 @@ app.get("/api/health", (req, res) => {
   res.json({
     status: "ok",
     message: "Velora server is running",
+    // Handy when debugging a deployment: a number > 0 means real-time
+    // connections are reaching this server.
+    sockets: io.engine?.clientsCount ?? 0,
   });
 });
 
@@ -159,7 +195,17 @@ const PORT = process.env.PORT || 5000;
 
 // Connect to MongoDB first, then start server
 connectDB()
-  .then(() => {
+  .then(async () => {
+    // A restart / redeploy kills every socket without running the disconnect
+    // handlers, which used to leave those people "online" forever with a stale
+    // last-seen time. Nobody is connected to a freshly started process, so
+    // reset them (last seen = now: the latest moment they could have been seen).
+    try {
+      const reset = await User.updateMany({ status: "online" }, { status: "offline", lastSeen: new Date() });
+      if (reset.modifiedCount) console.log(`Reset ${reset.modifiedCount} stale "online" user(s) after restart.`);
+    } catch (err) {
+      console.warn("Couldn't reset stale presence:", err.message);
+    }
     server.listen(PORT, "0.0.0.0", () => {
       console.log(`Velora server running on port ${PORT}`);
     });

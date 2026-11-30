@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef, useMemo } from "react";
+import ConnectionBanner from "../components/ConnectionBanner.jsx";
 import { prefetchRecent, upsertIncoming } from "../utils/chatCache.js";
 import { useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -118,6 +119,16 @@ const Dashboard = () => {
   );
   const activeRef = useRef(active);
   activeRef.current = active;
+
+  // Opening a chat clears its unread badge at once. It used to wait for the
+  // server round trip (join -> mark read -> "seen" event back), which on a slow
+  // or cold server meant looking at a conversation while its badge stayed on.
+  // The server confirms (and fixes the badge again if it disagrees) right after.
+  const activeId = active?._id;
+  useEffect(() => {
+    if (!activeId) return;
+    setConversations((prev) => (prev.some((c) => c._id === activeId && c.unreadCount > 0) ? prev.map((c) => (c._id === activeId ? { ...c, unreadCount: 0 } : c)) : prev));
+  }, [activeId]);
   const userRef = useRef(user);
   userRef.current = user;
 
@@ -209,14 +220,31 @@ const Dashboard = () => {
   useEffect(() => {
     if (!socket) return undefined;
 
-    const handlePresence = ({ userId, status }) => {
+    const handlePresence = ({ userId, status, lastSeen }) => {
       setOnlineUserIds((prev) => {
         const next = new Set(prev);
         if (status === "online") next.add(String(userId));
         else next.delete(String(userId));
         return next;
       });
+      // Going offline carries the exact "last seen" time: put it on the
+      // person wherever the app shows it (chat header, info panel). It used to
+      // be dropped, so the header kept the time from when the page loaded.
+      if (status !== "online" && lastSeen) {
+        const id = String(userId);
+        const matches = (m) => String(m.id || m._id) === id;
+        setConversations((prev) =>
+          prev.some((c) => !c.isGroup && c.members.some(matches))
+            ? prev.map((c) =>
+                c.members.some(matches) ? { ...c, members: c.members.map((m) => (matches(m) ? { ...m, lastSeen, status: "offline" } : m)) } : c
+              )
+            : prev
+        );
+      }
     };
+    // Our own connection dropped: we no longer know who is online, so don't
+    // keep showing people as online (the server sends a fresh list on reconnect).
+    const handleDisconnect = () => setOnlineUserIds(new Set());
     // Authoritative snapshot sent after every (re)connect — replaces the set.
     const handleOnlineList = ({ userIds }) => setOnlineUserIds(new Set(userIds.map(String)));
 
@@ -328,6 +356,7 @@ const Dashboard = () => {
 
     socket.on("presence:update", handlePresence);
     socket.on("presence:online-list", handleOnlineList);
+    socket.on("disconnect", handleDisconnect);
     socket.on("conversation:new", upsert);
     socket.on("conversation:updated", upsert);
     socket.on("conversation:settings", handleSettings);
@@ -346,6 +375,7 @@ const Dashboard = () => {
     return () => {
       socket.off("presence:update", handlePresence);
       socket.off("presence:online-list", handleOnlineList);
+      socket.off("disconnect", handleDisconnect);
       socket.off("conversation:new", upsert);
       socket.off("conversation:updated", upsert);
       socket.off("conversation:settings", handleSettings);
@@ -521,6 +551,7 @@ const Dashboard = () => {
 
   return (
     <div className="h-full flex bg-bg text-ink overflow-hidden pt-[env(safe-area-inset-top,0px)] pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)] relative">
+      <ConnectionBanner />
       <AnimatePresence initial={false} mode={isMobile ? "wait" : "sync"}>
         {showSidebarPane && (
           <motion.div

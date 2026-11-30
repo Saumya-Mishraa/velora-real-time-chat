@@ -34,9 +34,12 @@ const blockedEitherWayIds = async (userId) => {
 // set onlineStatus privacy to "nobody" — in that case nobody ever
 // receives a presence:update for them, so every other client simply
 // keeps whatever presence it last knew (defaulting to "offline"/unknown).
-const broadcastPresence = async (io, userId, payload) => {
+const broadcastPresence = async (io, userId, rawPayload) => {
   const user = await User.findById(userId).select("privacy");
   if (user?.privacy?.onlineStatus === "nobody") return;
+  // "Last seen: nobody" must hold for live updates too, not just REST payloads.
+  const payload = { ...rawPayload };
+  if (user?.privacy?.lastSeen === "nobody") delete payload.lastSeen;
 
   const exclude = await blockedEitherWayIds(userId);
   for (const [otherId, socketIds] of onlineUsers.entries()) {
@@ -69,6 +72,65 @@ const getVisibleOnlineIds = async (viewerId) => {
 
   const users = await User.find({ _id: { $in: candidateIds } }).select("privacy");
   return users.filter((u) => u.privacy?.onlineStatus !== "nobody").map((u) => String(u._id));
+};
+
+// ---- presence ------------------------------------------------------------
+// Presence is derived from the live socket registry at the moment each change
+// is applied (never from "what event just fired"), and changes for one user
+// are serialized. Previously a page refresh / network blip could finish its
+// OFFLINE database write + broadcast *after* the new connection's ONLINE one,
+// leaving a connected person shown as offline until the next change.
+// A short grace period also absorbs quick reconnects (refresh, Wi-Fi hop,
+// phone switching networks) so contacts don't see a flicker, and the recorded
+// "last seen" is the moment the connection was actually lost.
+const PRESENCE_OFFLINE_GRACE_MS = Number(process.env.PRESENCE_GRACE_MS ?? 4000);
+const offlineTimers = new Map(); // userId -> Timeout
+const presenceChains = new Map(); // userId -> Promise
+const lastBroadcast = new Map(); // userId -> "online" | "offline"
+
+const runPresence = (userId, fn) => {
+  const key = String(userId);
+  const prev = presenceChains.get(key) || Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(fn)
+    .catch((err) => console.error("Presence update failed:", err.message));
+  presenceChains.set(key, next);
+  next.then(() => {
+    if (presenceChains.get(key) === next) presenceChains.delete(key);
+  });
+  return next;
+};
+
+const cancelPendingOffline = (userId) => {
+  const t = offlineTimers.get(String(userId));
+  if (t) clearTimeout(t);
+  offlineTimers.delete(String(userId));
+};
+
+const markOnline = (io, userId) => {
+  cancelPendingOffline(userId);
+  return runPresence(userId, async () => {
+    if (!isUserOnline(userId)) return; // already gone again
+    await User.updateOne({ _id: userId }, { status: "online" });
+    if (lastBroadcast.get(String(userId)) === "online") return; // another tab was already online
+    lastBroadcast.set(String(userId), "online");
+    await broadcastPresence(io, userId, { userId: String(userId), status: "online" });
+  });
+};
+
+const scheduleOffline = (io, userId, lostAt) => {
+  cancelPendingOffline(userId);
+  const timer = setTimeout(() => {
+    offlineTimers.delete(String(userId));
+    runPresence(userId, async () => {
+      if (isUserOnline(userId)) return; // reconnected during the grace period
+      await User.updateOne({ _id: userId }, { status: "offline", lastSeen: lostAt });
+      lastBroadcast.set(String(userId), "offline");
+      await broadcastPresence(io, userId, { userId: String(userId), status: "offline", lastSeen: lostAt });
+    });
+  }, PRESENCE_OFFLINE_GRACE_MS);
+  offlineTimers.set(String(userId), timer);
 };
 
 const isMemberOfConversation = (conversation, userId) =>
@@ -316,7 +378,13 @@ export const initSocket = (io) => {
       })
         .select("_id")
         .lean();
-      if (unread.length === 0) return;
+      if (unread.length === 0) {
+        // Nothing to mark - but still tell this person's own devices, so a
+        // badge that is out of step with the server (read on another device,
+        // missed event...) always clears instead of staying stuck.
+        emitToUser(io, userId, "message:seen", { conversationId, userId, messageIds: [] });
+        return;
+      }
       const ids = unread.map((m) => m._id);
       await Message.updateMany(
         { _id: { $in: ids } },
@@ -480,11 +548,7 @@ export const initSocket = (io) => {
         handleGroupCallDisconnect(io, userId, socket.id);
         handleWatchDisconnect(io, userId, socket.id);
         const fullyOffline = removeSocket(userId, socket.id);
-        if (fullyOffline) {
-          const lastSeen = new Date();
-          await User.updateOne({ _id: userId }, { status: "offline", lastSeen });
-          await broadcastPresence(io, userId, { userId, status: "offline", lastSeen });
-        }
+        if (fullyOffline) scheduleOffline(io, userId, new Date());
       } catch (err) {
         // Never let a DB hiccup during disconnect become an unhandled
         // rejection that takes the whole server down.
@@ -494,8 +558,7 @@ export const initSocket = (io) => {
 
     // Async setup, now that listeners are guaranteed to be attached.
     (async () => {
-      await User.updateOne({ _id: userId }, { status: "online" });
-      await broadcastPresence(io, userId, { userId, status: "online" });
+      await markOnline(io, userId);
 
       // Tell this freshly-connected socket who's already online (see
       // getVisibleOnlineIds above) — without this, two users who are

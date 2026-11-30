@@ -1,13 +1,10 @@
+import { SERVER_ORIGIN } from "../config/backend.js";
 import api from "../services/api.js";
 
 // Stored media references are either absolute (Cloudinary) or relative
 // ("/uploads/<file>", local-disk mode). Relative ones are resolved against
 // the backend origin: same-origin in dev (Vite proxies /uploads), and
 // VITE_SERVER_URL / the deployed backend otherwise.
-const SERVER_ORIGIN =
-  import.meta.env.VITE_SERVER_URL ||
-  (import.meta.env.DEV ? "" : (import.meta.env.VITE_SOCKET_URL || "https://nuvora-5171.onrender.com"));
-
 export const mediaUrl = (ref) => {
   if (!ref) return "";
   if (/^(https?:|blob:|data:)/i.test(ref)) return ref;

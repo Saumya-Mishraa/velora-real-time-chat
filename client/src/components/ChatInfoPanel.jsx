@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import LastSeen from "./LastSeen.jsx";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X,
@@ -269,7 +270,7 @@ const ChatInfoPanel = ({
                         {onlineUserIds.has(String(other?.id || other?._id))
                           ? "Online"
                           : other?.lastSeen
-                          ? `Last seen ${timeAgo(other.lastSeen)}`
+                          ? <LastSeen date={other.lastSeen} />
                           : ""}
                       </p>
                     )}
