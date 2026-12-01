@@ -47,7 +47,9 @@ const SettingsModal = ({ open, onClose }) => {
     setSaving(true);
     try {
       const { data } = await api.patch("/users/me", { name, bio, statusMessage, privacy });
-      setUser(data.user);
+      // A bad/unexpected response must never wipe the signed-in user (that
+      // would blank the whole app) - only accept a real user object.
+      if (data?.user && typeof data.user === "object") setUser(data.user);
       onClose();
     } finally {
       setSaving(false);
@@ -68,7 +70,7 @@ const SettingsModal = ({ open, onClose }) => {
         headers: { "Content-Type": "multipart/form-data" },
       });
       const { data: updated } = await api.patch("/users/me", { avatar: data.path || data.url });
-      setUser(updated.user);
+      if (updated?.user && typeof updated.user === "object") setUser(updated.user);
     } catch {
       alert("Failed to upload profile picture. Please try again.");
     } finally {

@@ -182,6 +182,16 @@ body * {
     box-shadow 0.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* While the theme is being swapped (see ThemeContext.applyThemeAttribute) no
+   element animates its colours: thousands of simultaneous transitions froze
+   the screen on slower machines. Removed again a frame later. */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

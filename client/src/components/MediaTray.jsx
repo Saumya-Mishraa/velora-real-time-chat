@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Smile, Film, Sticker, X } from "lucide-react";
 import GifPicker from "./GifPicker.jsx";
 import { useTheme } from "../context/ThemeContext.jsx";
+import { InlineBoundary } from "./ErrorBoundary.jsx";
 
 // Loading the emoji picker (and its dataset) lazily keeps it out of the first
 // bundle; preloadEmojiPicker() fetches it while the browser is idle so the
@@ -27,11 +28,19 @@ const TABS = [
 // grid keeps its scroll position. Emoji don't close the tray: pick several.
 const MediaTray = ({ open, tab, onTab, onEmoji, onPickGif, onClose }) => {
   const { isLight } = useTheme();
-  const [visited, setVisited] = useState(() => new Set([tab]));
-  const rootRef = useRef(null);
+  const [visited, setVisited] = useState(() => new Set());
 
+  // Tabs you've opened stay mounted WHILE the tray is open (switching back is
+  // instant), but when the tray closes everything is unmounted. The emoji picker
+  // alone is ~1,900 elements: keeping it mounted-but-hidden made every
+  // theme change, hover and re-render far heavier, for a tray that is closed
+  // almost all of the time.
   useEffect(() => {
-    if (open) setVisited((v) => (v.has(tab) ? v : new Set(v).add(tab)));
+    if (!open) {
+      setVisited((v) => (v.size ? new Set() : v));
+      return;
+    }
+    setVisited((v) => (v.has(tab) ? v : new Set(v).add(tab)));
   }, [open, tab]);
 
   useEffect(() => {
@@ -41,10 +50,10 @@ const MediaTray = ({ open, tab, onTab, onEmoji, onPickGif, onClose }) => {
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
+  if (!open) return null;
+
   return (
     <div
-      ref={rootRef}
-      style={open ? undefined : { display: "none" }}
       role="dialog"
       aria-label="Emoji, GIFs and stickers"
       className="tray-enter flex flex-col -mx-3 sm:-mx-4 mt-2.5 -mb-[calc(0.625rem+env(safe-area-inset-bottom,0px))] sm:-mb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] border-t border-white/5 bg-sidebar h-[min(320px,42dvh)] sm:h-[340px] overflow-hidden pb-[env(safe-area-inset-bottom,0px)]"
@@ -71,19 +80,21 @@ const MediaTray = ({ open, tab, onTab, onEmoji, onPickGif, onClose }) => {
       <div className="flex-1 min-h-0 relative">
         {visited.has("emoji") && (
           <div hidden={tab !== "emoji"} className="absolute inset-0">
-            <Suspense fallback={<div className="h-full flex items-center justify-center text-muted text-sm">Loading emoji…</div>}>
-              <EmojiPicker
-                onEmojiClick={(d) => onEmoji(d.emoji)}
-                theme={isLight ? "light" : "dark"}
-                emojiStyle="native"
-                lazyLoadEmojis
-                width="100%"
-                height="100%"
-                previewConfig={{ showPreview: false }}
-                searchPlaceholder="Search emoji"
-                style={{ "--epr-bg-color": "transparent", "--epr-picker-border-color": "transparent", border: "none", borderRadius: 0 }}
-              />
-            </Suspense>
+            <InlineBoundary label="Emoji picker" message="Couldn’t load the emoji picker.">
+              <Suspense fallback={<div className="h-full flex items-center justify-center text-muted text-sm">Loading emoji…</div>}>
+                <EmojiPicker
+                  onEmojiClick={(d) => onEmoji(d.emoji)}
+                  theme={isLight ? "light" : "dark"}
+                  emojiStyle="native"
+                  lazyLoadEmojis
+                  width="100%"
+                  height="100%"
+                  previewConfig={{ showPreview: false }}
+                  searchPlaceholder="Search emoji"
+                  style={{ "--epr-bg-color": "transparent", "--epr-picker-border-color": "transparent", border: "none", borderRadius: 0 }}
+                />
+              </Suspense>
+            </InlineBoundary>
           </div>
         )}
         {visited.has("gifs") && (

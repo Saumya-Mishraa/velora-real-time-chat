@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { MapPin, Loader2, Navigation, ArrowLeft, Square, ExternalLink, Radio } from "lucide-react";
 import { useLiveLocation } from "../context/LiveLocationContext.jsx";
 import { mediaUrl } from "../utils/media.js";
+import { InlineBoundary } from "./ErrorBoundary.jsx";
 
 // Leaflet is only fetched when a location message is actually shown.
 const LiveLocationMap = lazy(() => import("./LiveLocationMap.jsx"));
@@ -84,9 +85,11 @@ const LocationViewer = ({ message, loc, live, isOwn, now, expiresMs, hasCoords, 
 
       <div className="relative flex-1 min-h-0">
         {hasCoords ? (
-          <Suspense fallback={<MapFallback />}>
-            <LiveLocationMap lat={loc.lat} lng={loc.lng} accuracy={loc.accuracy} live={live} label={`${name} location`} avatar={mediaUrl(message.sender?.avatar)} name={message.sender?.name} zoom={16} />
-          </Suspense>
+          <InlineBoundary label="Map" message="Couldn’t load the map.">
+            <Suspense fallback={<MapFallback />}>
+              <LiveLocationMap lat={loc.lat} lng={loc.lng} accuracy={loc.accuracy} live={live} label={`${name} location`} avatar={mediaUrl(message.sender?.avatar)} name={message.sender?.name} zoom={16} />
+            </Suspense>
+          </InlineBoundary>
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/70 text-sm px-8 text-center">
             <Loader2 size={22} className="animate-spin" />
@@ -175,9 +178,11 @@ const LiveLocationCard = ({ message, isOwn }) => {
       >
         <WhenVisible className="absolute inset-0">
           {hasCoords ? (
+            <InlineBoundary label="Map" message="Couldn’t load the map.">
             <Suspense fallback={<MapFallback />}>
               <LiveLocationMap lat={loc.lat} lng={loc.lng} accuracy={live ? loc.accuracy : 0} live={live} label={`${name} location`} avatar={mediaUrl(message.sender?.avatar)} name={message.sender?.name} interactive={false} showRecenter={false} zoom={15} />
             </Suspense>
+            </InlineBoundary>
           ) : (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-xs opacity-80 px-4 text-center">
               <Loader2 size={16} className="animate-spin" />

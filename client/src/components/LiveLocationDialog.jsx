@@ -5,6 +5,7 @@ import { X, MapPin, Loader2, LocateFixed, Radio, Send, RefreshCw, ShieldCheck } 
 import { useLiveLocation } from "../context/LiveLocationContext.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { mediaUrl } from "../utils/media.js";
+import { InlineBoundary } from "./ErrorBoundary.jsx";
 
 const LiveLocationMap = lazy(() => import("./LiveLocationMap.jsx"));
 
@@ -87,9 +88,11 @@ const LiveLocationDialog = ({ conversationId, groupChat, onClose }) => {
         {/* Map preview */}
         <div className="relative mx-4 h-44 sm:h-48 rounded-2xl overflow-hidden bg-chat border border-white/5">
           {pos ? (
-            <Suspense fallback={<div className="absolute inset-0 flex items-center justify-center"><Loader2 size={20} className="animate-spin text-muted" /></div>}>
-              <LiveLocationMap lat={pos.lat} lng={pos.lng} accuracy={pos.accuracy} live label="Your location" avatar={mediaUrl(user?.avatar)} name={user?.name} interactive={false} showRecenter={false} zoom={16} />
-            </Suspense>
+            <InlineBoundary label="Map" message="Couldn’t load the map preview.">
+              <Suspense fallback={<div className="absolute inset-0 flex items-center justify-center"><Loader2 size={20} className="animate-spin text-muted" /></div>}>
+                <LiveLocationMap lat={pos.lat} lng={pos.lng} accuracy={pos.accuracy} live label="Your location" avatar={mediaUrl(user?.avatar)} name={user?.name} interactive={false} showRecenter={false} zoom={16} />
+              </Suspense>
+            </InlineBoundary>
           ) : (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-muted px-6 text-center">
               {locating ? (

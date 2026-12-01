@@ -4,6 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Velora — Conversations, in real time.</title>
+    <script>
+      // Apply the saved theme before the first paint (signed-in app only) so
+      // there is no flash of the default theme, and a hiccup later can never
+      // leave the screen in the wrong colours.
+      (function () {
+        try {
+          var p = location.pathname;
+          if (p !== "/app" && p.indexOf("/app/") !== 0) return;
+          var ok = ["nebula-ember", "sakura-dream", "ocean-pulse", "midnight-aurora", "daylight"];
+          var t = null;
+          try { t = localStorage.getItem("velora_theme"); } catch (e) {}
+          if (ok.indexOf(t) < 0) {
+            var m = document.cookie.match(/(?:^|; )velora_theme=([^;]+)/);
+            t = m ? m[1] : null;
+          }
+          if (ok.indexOf(t) >= 0) document.documentElement.setAttribute("data-theme", t);
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
   </head>

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 
 /**
@@ -54,17 +54,58 @@ const DEFAULT_THEME = "nebula-ember";
 
 const isValidTheme = (id) => THEMES.some((t) => t.id === id);
 
+// The chosen theme is kept in localStorage AND a cookie: some browsers/privacy
+// modes block or clear one of them, and the choice used to silently revert on
+// the next refresh when localStorage wasn't usable.
+const readStored = () => {
+  try {
+    const v = window.localStorage.getItem(STORAGE_KEY);
+    if (isValidTheme(v)) return v;
+  } catch {
+    /* blocked */
+  }
+  try {
+    const m = document.cookie.match(new RegExp(`(?:^|; )${STORAGE_KEY}=([^;]+)`));
+    if (m && isValidTheme(m[1])) return m[1];
+  } catch {
+    /* blocked */
+  }
+  return null;
+};
+const writeStored = (id) => {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, id);
+  } catch {
+    /* quota / blocked - the cookie below still remembers it */
+  }
+  try {
+    document.cookie = `${STORAGE_KEY}=${id}; path=/; max-age=31536000; SameSite=Lax`;
+  } catch {
+    /* ignore */
+  }
+};
+
+// Swap the theme WITHOUT animating every element's colours. index.css gives
+// every element a colour transition (nice for hovers); on a theme change that
+// meant thousands of elements animating at once, which froze weaker machines
+// for seconds. The wipe overlay already provides the visual transition.
+const applyThemeAttribute = (id) => {
+  const root = document.documentElement;
+  if (root.getAttribute("data-theme") === id) return;
+  root.classList.add("theme-switching");
+  root.setAttribute("data-theme", id);
+  // Force the style recalculation while transitions are off, then restore them.
+  void window.getComputedStyle(root).backgroundColor;
+  const done = () => root.classList.remove("theme-switching");
+  window.requestAnimationFrame(() => window.requestAnimationFrame(done));
+  window.setTimeout(done, 120); // rAF is paused in background tabs
+};
 const ThemeContext = createContext(null);
 
 export const ThemeProvider = ({ children }) => {
   const [themeId, setThemeId] = useState(() => {
     if (typeof window === "undefined") return DEFAULT_THEME;
-    try {
-      const stored = window.localStorage.getItem(STORAGE_KEY);
-      return isValidTheme(stored) ? stored : DEFAULT_THEME;
-    } catch {
-      return DEFAULT_THEME;
-    }
+    return readStored() || DEFAULT_THEME;
   });
 
   // When set, a full-screen radial "wipe" animates from this origin
@@ -78,26 +119,30 @@ export const ThemeProvider = ({ children }) => {
   const inApp = pathname === "/app" || pathname.startsWith("/app/");
   const appliedTheme = inApp ? themeId : DEFAULT_THEME;
 
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", appliedTheme);
+  // Layout effect: the new theme is in place before the browser paints.
+  useLayoutEffect(() => {
+    applyThemeAttribute(appliedTheme);
   }, [appliedTheme]);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, themeId);
-    } catch {
-      // localStorage unavailable (private mode, etc.) — theme still
-      // applies for this session, it just won't persist.
-    }
+    writeStored(themeId);
   }, [themeId]);
+
+  const transitionTimer = useRef(null);
+  useEffect(() => () => window.clearTimeout(transitionTimer.current), []);
 
   const setTheme = useCallback(
     (id, origin) => {
       if (!isValidTheme(id) || id === themeId) return;
       const nextTheme = THEMES.find((t) => t.id === id);
-      if (origin) {
+      // Saved immediately - not only from an effect after the next paint - so
+      // the choice survives even if the page is refreshed (or struggles)
+      // right after the click.
+      writeStored(id);
+      if (origin && !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
         setTransition({ x: origin.x, y: origin.y, color: nextTheme.swatch[1] });
-        window.setTimeout(() => setTransition(null), 750);
+        window.clearTimeout(transitionTimer.current);
+        transitionTimer.current = window.setTimeout(() => setTransition(null), 750);
       }
       setThemeId(id);
     },
