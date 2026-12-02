@@ -19,7 +19,10 @@ const Modal = ({ open, onClose, title, children }) => {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 px-4 py-6"
+          // No backdrop-blur here: blurring the WHOLE screen behind a dialog makes the
+          // browser re-blur every pixel on every frame (theme changes, scrolling...),
+          // which stalled rendering on laptops with integrated graphics.
+          className="fixed inset-0 bg-black/65 flex items-center justify-center z-50 px-4 py-6"
           onClick={onClose}
         >
           <motion.div
