@@ -85,6 +85,32 @@ const writeStored = (id) => {
   }
 };
 
+// Self-healing: some browser/GPU combinations can stop producing frames after
+// a large restyle, which looks like a dead screen ("nothing responds") until
+// the page is refreshed. After every theme change we confirm the browser is
+// still painting; if it isn't within a few seconds (and the tab is visible) we
+// reload. The new theme is already saved by then, so the person comes back to
+// a working screen in the theme they picked - instead of a frozen one that
+// reverts on refresh. Guarded so it can never reload in a loop.
+const STALL_RELOAD_KEY = "velora_stall_reload_at";
+const STALL_AFTER_MS = 3000;
+const watchForStall = () => {
+  let painted = false;
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => { painted = true; }));
+  window.setTimeout(() => {
+    if (painted || document.visibilityState !== "visible") return;
+    try {
+      const last = Number(window.sessionStorage.getItem(STALL_RELOAD_KEY) || 0);
+      if (Date.now() - last < 20000) return;
+      window.sessionStorage.setItem(STALL_RELOAD_KEY, String(Date.now()));
+    } catch {
+      /* sessionStorage unavailable: still reload once below */
+    }
+    console.warn("[Velora] Rendering stalled after a theme change - reloading to recover.");
+    window.location.reload();
+  }, STALL_AFTER_MS);
+};
+
 // Swap the theme WITHOUT animating every element's colours. index.css gives
 // every element a colour transition (nice for hovers); on a theme change that
 // meant thousands of elements animating at once, which froze weaker machines
@@ -145,6 +171,7 @@ export const ThemeProvider = ({ children }) => {
         transitionTimer.current = window.setTimeout(() => setTransition(null), 750);
       }
       setThemeId(id);
+      watchForStall();
     },
     [themeId]
   );
