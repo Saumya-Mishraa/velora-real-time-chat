@@ -28,13 +28,10 @@ const ThemeSelector = () => {
                 active ? "border-ember/50" : "border-white/5 hover:border-white/10"
               }`}
             >
-              {active && (
-                <motion.div
-                  layoutId="theme-active-ring"
-                  transition={{ type: "spring", stiffness: 400, damping: 32 }}
-                  className="absolute inset-0 rounded-2xl ring-2 ring-ember/60 pointer-events-none"
-                />
-              )}
+              {/* Plain ring (no shared-layout animation): a layoutId ring inside the
+                  dialog could get stuck mid-animation and keep the closed dialog
+                  on screen, invisibly eating taps. */}
+              {active && <div className="absolute inset-0 rounded-2xl ring-2 ring-ember/60 pointer-events-none" />}
 
               <div className="flex items-center justify-between mb-3">
                 <div className="flex -space-x-1.5">

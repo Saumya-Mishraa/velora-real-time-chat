@@ -207,7 +207,7 @@ const SettingsModal = ({ open, onClose }) => {
         <>
           <ThemeSelector />
           <p className="text-[11px] text-muted mt-3 text-center select-text" data-testid="build-stamp">
-            Velora build {typeof __APP_BUILD__ !== "undefined" ? __APP_BUILD__ : "dev"} · theme-fix 3
+            Velora build {typeof __APP_BUILD__ !== "undefined" ? __APP_BUILD__ : "dev"} · theme-fix 4
           </p>
         </>
       )}
