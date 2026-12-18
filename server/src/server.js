@@ -71,6 +71,7 @@ const allowedOrigins = [
   "http://localhost:5173",
   "http://127.0.0.1:5173",
   "https://nuvora-client.onrender.com",
+  "https://localhost",
   ...envOrigins,
 ].map(normalizeOrigin);
 const wildcardToRegExp = (pattern) =>
