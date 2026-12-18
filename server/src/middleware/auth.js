@@ -1,5 +1,5 @@
-import jwt from "jsonwebtoken";
 import User from "../models/User.js";
+import { verifyLoginToken, tokenMatchesUser } from "../utils/tokens.js";
 
 export const protect = async (req, res, next) => {
   try {
@@ -10,11 +10,15 @@ export const protect = async (req, res, next) => {
       return res.status(401).json({ message: "Not authorized, no token provided." });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const decoded = verifyLoginToken(token);
     const user = await User.findById(decoded.id);
 
     if (!user) {
       return res.status(401).json({ message: "Not authorized, user no longer exists." });
+    }
+    // The session was revoked (password changed/reset, or "log out of all devices").
+    if (!tokenMatchesUser(decoded, user)) {
+      return res.status(401).json({ message: "Not authorized, session ended. Please sign in again." });
     }
 
     req.user = user;

@@ -6,16 +6,21 @@ import api from "../services/api.js";
 const ForgotPassword = () => {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
-  const [devToken, setDevToken] = useState(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
+    setError("");
     setLoading(true);
     try {
+      // The reset link is e-mailed - the server never sends it back to the browser.
       const { data } = await api.post("/auth/forgot-password", { email });
+      setMessage(data?.message || "If an account exists for that email, we've sent a password reset link.");
       setSent(true);
-      if (data.resetToken) setDevToken(data.resetToken);
+    } catch (err) {
+      setError(err.response?.data?.message || "Couldn't send the reset email. Please check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -31,22 +36,21 @@ const ForgotPassword = () => {
 
         {sent ? (
           <div className="text-center space-y-4">
-            <p className="text-sm text-ink">
-              If that email exists, a reset link has been generated.
+            <p className="text-sm text-ink" role="status">{message}</p>
+            <p className="text-xs text-muted">
+              Check your inbox, and your spam or promotions folder too. The link works once and expires in 15 minutes.
             </p>
-            {devToken && (
-              <div className="bg-sidebar border border-white/5 rounded-xl p-4 text-left">
-                <p className="text-xs text-muted mb-2">
-                  No email service is configured in this environment, so here's the reset token directly:
-                </p>
-                <Link to={`/reset-password?token=${devToken}`} className="text-ember text-sm break-all hover:brightness-110">
-                  Continue to reset password →
-                </Link>
-              </div>
-            )}
+            <button type="button" onClick={() => setSent(false)} className="text-xs text-ember hover:brightness-110">
+              Use a different email
+            </button>
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-4">
+            {error && (
+              <p role="alert" className="text-sm text-red-300 bg-red-500/10 border border-red-500/20 rounded-xl px-3 py-2">
+                {error}
+              </p>
+            )}
             <input
               type="email"
               value={email}

@@ -56,10 +56,12 @@ export const SocketProvider = ({ children }) => {
     });
 
     socket.on("connect", () => {
+      window.__veloraSocketId = socket.id; // see services/api.js
       setConnectionState("connected");
       setConnectionIssue(null);
     });
     socket.on("disconnect", (reason) => {
+      window.__veloraSocketId = undefined;
       setConnectionState("connecting");
       // The server closed us on purpose: socket.io won't retry by itself.
       if (reason === "io server disconnect") socket.connect();

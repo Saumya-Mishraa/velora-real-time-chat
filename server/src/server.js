@@ -5,6 +5,7 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 import { Server } from "socket.io";
+import helmet from "helmet";
 
 // Load environment variables
 dotenv.config();
@@ -14,6 +15,9 @@ import { connectDB } from "./config/db.js";
 import mimeTypes from "mime-types";
 import { INLINE_MIME_PREFIXES, INLINE_MIME_EXACT } from "./middleware/upload.js";
 import { resolveMedia } from "./middleware/resolveMedia.js";
+import { apiLimiter } from "./middleware/rateLimit.js";
+import { requireSignedUpload, installOutgoingMediaSigner, signingEnabled } from "./utils/signedMedia.js";
+import { mailMode } from "./utils/mailer.js";
 import Status from "./models/Status.js";
 import { initSocket } from "./socket/socketHandler.js";
 
@@ -37,6 +41,16 @@ const server = http.createServer(app);
 // was https — which breaks any URL we build from req.protocol/req.get("host")
 // (see routes/uploadRoutes.js).
 app.set("trust proxy", 1);
+
+// Standard security headers (no sniffing, no framing, HSTS, referrer policy...).
+// Cross-origin resource policy stays "cross-origin" because the web app lives
+// on a different domain than this API and loads images/files from it.
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+    crossOriginEmbedderPolicy: false,
+  })
+);
 
 // Allowed frontend origins. Sources, all merged:
 //   - the built-in local/dev + legacy deployed origins below
@@ -133,6 +147,7 @@ app.use(express.json({ limit: "10mb" }));
 // app's origin. `?download=1[&name=...]` forces a download for any type.
 app.use(
   "/uploads",
+  requireSignedUpload,
   express.static(path.join(__dirname, "uploads"), {
     index: false,
     dotfiles: "deny",
@@ -165,6 +180,8 @@ app.get("/api/health", (req, res) => {
 });
 
 // Resolve stored media references (avatars/wallpapers) to absolute URLs.
+// Flood protection for the whole API (login/reset have much stricter limits of their own).
+app.use("/api", apiLimiter);
 app.use("/api", resolveMedia);
 
 // API Routes
@@ -187,6 +204,9 @@ app.use((err, req, res, next) => {
   });
 });
 
+// Every link pushed over sockets must carry a signature (see utils/signedMedia.js).
+installOutgoingMediaSigner(io);
+
 // Initialize Socket.IO
 initSocket(io);
 
@@ -208,6 +228,27 @@ connectDB()
     }
     server.listen(PORT, "0.0.0.0", () => {
       console.log(`Velora server running on port ${PORT}`);
+      // Loud, specific warnings for the two mistakes that quietly weaken security.
+      const jwtSecret = String(process.env.JWT_SECRET || "");
+      if (jwtSecret.length < 32 || /secret|password|velora|changeme|1234/i.test(jwtSecret)) {
+        console.warn(
+          `[SECURITY] JWT_SECRET is weak (${jwtSecret.length} characters${/secret|password|velora|changeme|1234/i.test(jwtSecret) ? ", contains a guessable word" : ""}). ` +
+            "Anyone who sees one login token can guess it and forge tokens for ANY user. Use 64+ random characters, e.g. run: node -e \"console.log(require('crypto').randomBytes(48).toString('hex'))\""
+        );
+      }
+      const cloudFlag = String(process.env.USE_CLOUDINARY || "");
+      if (cloudFlag && cloudFlag !== "true" && cloudFlag.toLowerCase() === "true") {
+        console.warn(
+          `[CONFIG] USE_CLOUDINARY is "${cloudFlag}" but must be exactly "true" (lowercase) - Cloudinary is currently OFF and uploads go to local disk (lost on every redeploy on hosts like Render).`
+        );
+      }
+      const mode = mailMode();
+      console.log(
+        `Email: ${mode === "brevo" ? "Brevo API" : mode === "smtp" ? `SMTP (${process.env.SMTP_HOST || "smtp.gmail.com"})` : "NOT CONFIGURED - password reset emails will only be printed here (set BREVO_API_KEY or SMTP_USER/SMTP_PASS)"}`
+      );
+      console.log(
+        `Uploads: ${process.env.USE_CLOUDINARY === "true" ? "Cloudinary (public, unguessable links)" : signingEnabled() ? "local disk, PRIVATE signed expiring links" : "local disk, public links (UPLOADS_PUBLIC=true)"}`
+      );
     });
     // Belt and braces for the 24h Status rule: the TTL index normally
     // deletes expired statuses, and this sweep covers databases where

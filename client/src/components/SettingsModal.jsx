@@ -4,6 +4,7 @@ import { Camera } from "lucide-react";
 import Modal from "./Modal.jsx";
 import Avatar from "./Avatar.jsx";
 import ThemeSelector from "./ThemeSelector.jsx";
+import SecuritySection from "./SecuritySection.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import api from "../services/api.js";
 
@@ -182,6 +183,7 @@ const SettingsModal = ({ open, onClose }) => {
           >
             {saving ? "Saving…" : "Save changes"}
           </button>
+          <SecuritySection />
         </div>
       )}
 
@@ -207,7 +209,7 @@ const SettingsModal = ({ open, onClose }) => {
         <>
           <ThemeSelector />
           <p className="text-[11px] text-muted mt-3 text-center select-text" data-testid="build-stamp">
-            Velora build {typeof __APP_BUILD__ !== "undefined" ? __APP_BUILD__ : "dev"} · theme-fix 4
+            Velora build {typeof __APP_BUILD__ !== "undefined" ? __APP_BUILD__ : "dev"} · theme-fix 5 · security
           </p>
         </>
       )}

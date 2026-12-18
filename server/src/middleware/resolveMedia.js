@@ -1,4 +1,5 @@
 import { toPublicUrl } from "../utils/mediaUrl.js";
+import { signMediaString } from "../utils/signedMedia.js";
 
 // Rewrites stored media references ("/uploads/<file>") in outgoing JSON into
 // absolute URLs the browser can load from any frontend origin. Only the
@@ -19,6 +20,8 @@ const walk = (node, req, seen) => {
     else if (k === "url" && typeof v === "string" && typeof node.mimeType === "string") {
       out[k] = toPublicUrl(v, req);
     }
+    // Safety net: any other local-upload link in the response is signed too.
+    else if (typeof v === "string") out[k] = signMediaString(v);
     else out[k] = walk(v, req, seen);
   }
   return out;

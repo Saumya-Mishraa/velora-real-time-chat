@@ -1,62 +1,44 @@
-import mongoose from "mongoose";
+import { toPublicUrl } from "../utils/mediaUrl.js";
+import { signMediaString } from "../utils/signedMedia.js";
 
-const userSchema = new mongoose.Schema(
-  {
-    name: { type: String, required: true, trim: true },
-    username: {
-      type: String,
-      required: true,
-      unique: true,
-      trim: true,
-      lowercase: true,
-      minlength: 3,
-      // Backup of utils/validators.js. Mongoose only validates paths that
-      // are modified on save(), so existing users with older usernames
-      // keep working; only new/changed usernames are held to the rule.
-      maxlength: [20, "Username must be at most 20 characters."],
-      match: [/^[a-z0-9._]+$/, "Username can only contain letters, numbers, \".\" and \"_\"."],
-    },
-    email: {
-      type: String,
-      required: true,
-      unique: true,
-      trim: true,
-      lowercase: true,
-    },
-    password: { type: String, required: true, minlength: 6, select: false },
-    avatar: { type: String, default: "" },
-    status: {
-      type: String,
-      enum: ["online", "offline"],
-      default: "offline",
-    },
-    lastSeen: { type: Date, default: Date.now },
+// Rewrites stored media references ("/uploads/<file>") in outgoing JSON into
+// absolute URLs the browser can load from any frontend origin. Only the
+// `avatar` and `wallpaper` fields are touched; everything else passes
+// through unchanged. The DB keeps the origin-independent reference.
+const MEDIA_KEYS = new Set(["avatar", "wallpaper", "mediaUrl", "cover"]);
 
-    // --- Profile ---
-    bio: { type: String, trim: true, default: "", maxlength: 160 },
-    // Free-form custom status text (e.g. "Studying", "Away", or anything
-    // the user types). Kept separate from `status` (online/offline
-    // presence, a real-time connection state) which the user can't set.
-    statusMessage: { type: String, trim: true, default: "", maxlength: 60 },
+const walk = (node, req, seen) => {
+  if (!node || typeof node !== "object" || seen.has(node)) return node;
+  seen.add(node);
+  if (Array.isArray(node)) return node.map((n) => walk(n, req, seen));
+  const out = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (MEDIA_KEYS.has(k) && typeof v === "string") out[k] = toPublicUrl(v, req);
+    // Attachment-like objects ({ url, mimeType }) — message attachments and
+    // Moment items. Plain `url` fields elsewhere (e.g. shared-link lists)
+    // are deliberately left alone.
+    else if (k === "url" && typeof v === "string" && typeof node.mimeType === "string") {
+      out[k] = toPublicUrl(v, req);
+    }
+    // Safety net: any other local-upload link in the response is signed too.
+    else if (typeof v === "string") out[k] = signMediaString(v);
+    else out[k] = walk(v, req, seen);
+  }
+  return out;
+};
 
-    // --- Privacy ---
-    // "everyone" | "nobody" for each visibility control. Kept simple
-    // (no "contacts only" tier, since this app has no contacts list)
-    // but every value here actually gates backend/frontend behavior —
-    // see userController.js / conversationController.js / socketHandler.js.
-    privacy: {
-      lastSeen: { type: String, enum: ["everyone", "nobody"], default: "everyone" },
-      onlineStatus: { type: String, enum: ["everyone", "nobody"], default: "everyone" },
-      profilePicture: { type: String, enum: ["everyone", "nobody"], default: "everyone" },
-      messaging: { type: String, enum: ["everyone", "nobody"], default: "everyone" },
-    },
-
-    blockedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
-  },
-  { timestamps: true }
-);
-
-userSchema.index({ username: "text", name: "text", email: "text" });
-
-const User = mongoose.model("User", userSchema);
-export default User;
+export const resolveMedia = (req, res, next) => {
+  const original = res.json.bind(res);
+  res.json = (body) => {
+    // Round-trip through JSON so Mongoose docs/ObjectIds/Dates serialize
+    // exactly as they would have, then rewrite media fields.
+    let plain;
+    try {
+      plain = JSON.parse(JSON.stringify(body));
+    } catch {
+      return original(body);
+    }
+    return original(walk(plain, req, new WeakSet()));
+  };
+  next();
+};

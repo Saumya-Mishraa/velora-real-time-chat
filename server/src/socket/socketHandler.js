@@ -1,4 +1,4 @@
-import jwt from "jsonwebtoken";
+import { verifyLoginToken, tokenMatchesUser } from "../utils/tokens.js";
 import mongoose from "mongoose";
 import { toPublicUrl } from "../utils/mediaUrl.js";
 import User from "../models/User.js";
@@ -190,9 +190,11 @@ export const initSocket = (io) => {
     try {
       const token = socket.handshake.auth?.token;
       if (!token) return next(new Error("No token provided"));
-      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      const decoded = verifyLoginToken(token);
       const user = await User.findById(decoded.id);
       if (!user) return next(new Error("User not found"));
+      // Revoked session (password changed, "log out of all devices"): refuse.
+      if (!tokenMatchesUser(decoded, user)) return next(new Error("Authentication failed"));
       socket.userId = String(user._id);
       next();
     } catch (err) {
