@@ -1,125 +1,63 @@
-import nodemailer from "nodemailer";
-
-// Sends transactional email (password reset, "your password was changed").
+// Persistent media references.
 //
-// Three modes, picked automatically:
-//   1. BREVO_API_KEY set   -> Brevo's HTTPS API. Use this on hosts that block
-//                             SMTP ports (Render's free plan does).
-//   2. SMTP_USER + SMTP_PASS set -> SMTP (Gmail by default, with an App Password).
-//   3. neither             -> nothing is sent; the message is printed in the
-//                             SERVER log only. It is never returned to the browser.
-//
-// Credentials only ever come from environment variables, never from code.
+// What goes in MongoDB is an origin-independent reference:
+//   - Cloudinary mode: the absolute https://res.cloudinary.com/... URL
+//   - Local-disk mode: a relative "/uploads/<file>" path
+// The origin (http://localhost:5173, :5174, a deployed backend, ...) is
+// NEVER persisted, because it changes between runs/environments and
+// would leave dead links in the DB. Public URLs are resolved on the way
+// out of the API (toPublicUrl) using SERVER_URL or the incoming request.
 
-const FROM_ADDRESS = () => process.env.MAIL_FROM_ADDRESS || process.env.SMTP_USER || "";
-const FROM_NAME = () => process.env.MAIL_FROM_NAME || "Velora";
+import { signUploadPath } from "./signedMedia.js";
 
-export const mailMode = () => {
-  if (process.env.BREVO_API_KEY) return "brevo";
-  if (process.env.SMTP_USER && process.env.SMTP_PASS) return "smtp";
-  return "log";
+const UPLOADS_PREFIX = "/uploads/";
+
+export const resolveServerOrigin = (req) => {
+  if (process.env.SERVER_URL) return process.env.SERVER_URL.replace(/\/$/, "");
+  return `${req.protocol}://${req.get("host")}`;
 };
 
-let smtp = null;
-const smtpTransport = () => {
-  if (!smtp) {
-    const port = Number(process.env.SMTP_PORT) || 465;
-    smtp = nodemailer.createTransport({
-      host: process.env.SMTP_HOST || "smtp.gmail.com",
-      port,
-      secure: port === 465,
-      auth: { user: process.env.SMTP_USER, pass: String(process.env.SMTP_PASS).replace(/\s+/g, "") },
-      // Fail fast instead of hanging a request when the host blocks SMTP.
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 15000,
-    });
-  }
-  return smtp;
-};
-// Test hook: lets tests swap in a fake transport.
-export const __setSmtpTransportForTests = (t) => {
-  smtp = t;
-};
-
-const sendViaBrevo = async ({ to, subject, text, html }) => {
-  const res = await fetch(process.env.BREVO_API_URL || "https://api.brevo.com/v3/smtp/email", {
-    method: "POST",
-    headers: { accept: "application/json", "content-type": "application/json", "api-key": process.env.BREVO_API_KEY },
-    body: JSON.stringify({
-      sender: { name: FROM_NAME(), email: FROM_ADDRESS() },
-      to: [{ email: to }],
-      subject,
-      htmlContent: html,
-      textContent: text,
-    }),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok) throw new Error(`Brevo responded ${res.status}: ${(await res.text()).slice(0, 200)}`);
-};
-
-/** Resolves true if the message was handed to a mail provider. Never throws. */
-export const sendMail = async ({ to, subject, text, html }) => {
-  const mode = mailMode();
+// Normalizes an incoming/legacy value into what should be stored.
+// Returns null for values that must never be persisted (blob:/data: URLs).
+export const toStoredRef = (value) => {
+  if (value === undefined || value === null) return "";
+  const v = String(value).trim();
+  if (!v) return "";
+  if (/^(blob:|data:)/i.test(v)) return null;
+  // Signed links (?exp=&sig=) and download params are transport details; only
+  // the plain path is ever stored.
+  if (v.startsWith(UPLOADS_PREFIX)) return v.split(/[?#]/)[0];
   try {
-    if (mode === "brevo") {
-      await sendViaBrevo({ to, subject, text, html });
-      return true;
-    }
-    if (mode === "smtp") {
-      await smtpTransport().sendMail({ from: `"${FROM_NAME()}" <${FROM_ADDRESS()}>`, to, subject, text, html });
-      return true;
-    }
-    console.warn(`[mail] No mail provider configured (set BREVO_API_KEY or SMTP_USER/SMTP_PASS). Email NOT sent.\n  To: ${to}\n  Subject: ${subject}\n  ${text.replace(/\n/g, "\n  ")}`);
-    return false;
-  } catch (err) {
-    console.error(`[mail] Could not send "${subject}" to ${to} via ${mode}:`, err.message);
-    return false;
+    const u = new URL(v);
+    // Legacy rows / clients: absolute URL pointing at our own uploads
+    // folder on some dev origin -> keep only the path.
+    if (u.pathname.startsWith(UPLOADS_PREFIX)) return u.pathname;
+    return v; // Cloudinary or other external https URL
+  } catch {
+    return null;
   }
 };
 
-// The link in the email points at the web app. APP_URL wins; otherwise the
-// first concrete (non-wildcard) CLIENT_URL entry.
-export const appUrl = () => {
-  const explicit = process.env.APP_URL;
-  if (explicit) return explicit.replace(/\/+$/, "");
-  const first = String(process.env.CLIENT_URL || process.env.CLIENT_URLS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .find((s) => s && !s.includes("*"));
-  return (first || "http://localhost:5173").replace(/\/+$/, "");
+// Turns a stored reference into a URL the browser can load.
+export const toPublicUrl = (stored, req) => {
+  if (!stored) return "";
+  const ref = toStoredRef(stored);
+  if (ref === null) return ""; // never hand out unusable blob:/data: values
+  if (ref.startsWith(UPLOADS_PREFIX)) return `${resolveServerOrigin(req)}${signUploadPath(ref)}`;
+  return ref;
 };
 
-const shell = (title, bodyHtml) => `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f4f7;font-family:Arial,Helvetica,sans-serif;color:#1a1a22">
-<div style="max-width:480px;margin:0 auto;background:#fff;border-radius:12px;padding:28px">
-<h2 style="margin:0 0 12px;font-size:20px">${title}</h2>${bodyHtml}
-<p style="color:#8a8a99;font-size:12px;margin-top:24px">Velora &middot; If you didn't expect this email you can safely ignore it.</p>
-</div></body></html>`;
-
-export const sendPasswordResetEmail = (to, name, link) =>
-  sendMail({
-    to,
-    subject: "Reset your Velora password",
-    text: `Hi ${name || "there"},\n\nWe got a request to reset your Velora password. Open this link within 15 minutes:\n\n${link}\n\nIf you didn't ask for this, ignore this email - your password won't change.`,
-    html: shell(
-      "Reset your password",
-      `<p>Hi ${escapeHtml(name || "there")},</p><p>We got a request to reset your Velora password. The link works once and expires in 15 minutes.</p>
-<p style="margin:24px 0"><a href="${link}" style="background:#ff6b4a;color:#fff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:bold">Choose a new password</a></p>
-<p style="font-size:13px;color:#555">Or paste this into your browser:<br><span style="word-break:break-all">${link}</span></p>`
-    ),
-  });
-
-export const sendPasswordChangedEmail = (to, name) =>
-  sendMail({
-    to,
-    subject: "Your Velora password was changed",
-    text: `Hi ${name || "there"},\n\nYour Velora password was just changed and you were signed out of all devices. If this wasn't you, reset your password right away.`,
-    html: shell(
-      "Your password was changed",
-      `<p>Hi ${escapeHtml(name || "there")},</p><p>Your Velora password was just changed and you were signed out of all devices.</p><p><b>If this wasn't you</b>, reset your password right away.</p>`
-    ),
-  });
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
+// Normalizes an attachment object coming from a client before it is
+// persisted: only a safe, origin-independent reference may be stored.
+// Returns null when the attachment is unusable (e.g. a blob: URL).
+export const normalizeAttachment = (att) => {
+  if (!att || typeof att !== "object") return undefined;
+  const ref = toStoredRef(att.path || att.url);
+  if (!ref) return null;
+  const out = { url: ref };
+  if (typeof att.name === "string") out.name = att.name.slice(0, 200);
+  if (Number.isFinite(Number(att.size))) out.size = Number(att.size);
+  if (typeof att.mimeType === "string") out.mimeType = att.mimeType.slice(0, 120);
+  if (Number.isFinite(Number(att.duration))) out.duration = Math.round(Number(att.duration));
+  return out;
+};
